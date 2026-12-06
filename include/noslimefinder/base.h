@@ -47,11 +47,13 @@ enum
     NOSLIME_STAGE_IDLE = 0,
     NOSLIME_STAGE_PREFILTER = 1,
     NOSLIME_STAGE_SCAN = 2,
+    /* 3/4 kept as legacy aliases; avoid-biome work reports BIOME (8). */
     NOSLIME_STAGE_COARSE = 3,
     NOSLIME_STAGE_EXACT = 4,
     NOSLIME_STAGE_DONE = 5,
     NOSLIME_STAGE_CANCELLED = 6,
-    NOSLIME_STAGE_ERROR = 7
+    NOSLIME_STAGE_ERROR = 7,
+    NOSLIME_STAGE_BIOME = 8
 };
 
 typedef struct NoSlimeParams

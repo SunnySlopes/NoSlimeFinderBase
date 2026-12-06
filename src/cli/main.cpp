@@ -322,8 +322,9 @@ const char *stageName(int64_t stage)
     case NOSLIME_STAGE_IDLE: return "idle";
     case NOSLIME_STAGE_PREFILTER: return "prefilter";
     case NOSLIME_STAGE_SCAN: return "scan";
-    case NOSLIME_STAGE_COARSE: return "coarse";
-    case NOSLIME_STAGE_EXACT: return "exact";
+    case NOSLIME_STAGE_COARSE: return "biome"; /* legacy */
+    case NOSLIME_STAGE_EXACT: return "biome";  /* legacy */
+    case NOSLIME_STAGE_BIOME: return "biome";
     case NOSLIME_STAGE_DONE: return "done";
     case NOSLIME_STAGE_CANCELLED: return "cancelled";
     case NOSLIME_STAGE_ERROR: return "error";

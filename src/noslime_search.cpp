@@ -344,16 +344,36 @@ std::vector<PreCell> select_low_slime_cells(const NoSlimeParams &p,
         return all;
     }
 
-    g_stage.store(NOSLIME_STAGE_PREFILTER, std::memory_order_relaxed);
-    g_cur.store(0, std::memory_order_relaxed);
-    g_total.store(total_cells, std::memory_order_relaxed);
-
     const int tile_cols = static_cast<int>(
         (cols + kCoarseCellTile - 1) / kCoarseCellTile);
     const int tile_rows = static_cast<int>(
         (rows + kCoarseCellTile - 1) / kCoarseCellTile);
     const int64_t total_tiles =
         static_cast<int64_t>(tile_cols) * tile_rows;
+
+    // Progress units: one tick per slime-bitmap row + one per cell row (not a
+    // whole 8192² tile), so large areas keep moving instead of sitting at 0%.
+    int64_t work_total = 0;
+    for (int64_t tile = 0; tile < total_tiles; ++tile)
+    {
+        const int64_t tx = tile % tile_cols;
+        const int64_t tz = tile / tile_cols;
+        const int32_t cell_x = static_cast<int32_t>(cell_x0 + tx * kCoarseCellTile);
+        const int32_t cell_z = static_cast<int32_t>(cell_z0 + tz * kCoarseCellTile);
+        const int cell_w = static_cast<int>(
+            std::min<int64_t>(kCoarseCellTile, cell_x1 - cell_x + 1));
+        const int cell_h = static_cast<int>(
+            std::min<int64_t>(kCoarseCellTile, cell_z1 - cell_z + 1));
+        if (cell_w <= 0 || cell_h <= 0)
+            continue;
+        const int bh = cell_h * 4 + 16;
+        work_total += static_cast<int64_t>(bh) + cell_h;
+    }
+
+    g_stage.store(NOSLIME_STAGE_PREFILTER, std::memory_order_relaxed);
+    g_cur.store(0, std::memory_order_relaxed);
+    g_total.store(std::max<int64_t>(1, work_total), std::memory_order_relaxed);
+
     const int nthreads = std::max(1, std::min(threads,
         static_cast<int>(std::min<int64_t>(total_tiles, kMaxThreads))));
 
@@ -400,6 +420,7 @@ std::vector<PreCell> select_low_slime_cells(const NoSlimeParams &p,
                     uint8_t *row = slime.data() + static_cast<size_t>(y) * bw;
                     for (int x = 0; x < bw; ++x)
                         row[x] = isSlimeChunk(p.seed, bx0 + x, cz) ? 1u : 0u;
+                    g_cur.fetch_add(1, std::memory_order_relaxed);
                 }
 
                 const int sw = bw + 1;
@@ -463,9 +484,8 @@ std::vector<PreCell> select_low_slime_cells(const NoSlimeParams &p,
                             heap.push(pc);
                         }
                     }
+                    g_cur.fetch_add(1, std::memory_order_relaxed);
                 }
-                g_cur.fetch_add(static_cast<int64_t>(cell_w) * cell_h,
-                                std::memory_order_relaxed);
             }
             catch (const std::bad_alloc &)
             {
@@ -942,7 +962,8 @@ int run_search(const NoSlimeParams &p)
         return 0;
     }
 
-    g_stage.store(NOSLIME_STAGE_COARSE, std::memory_order_relaxed);
+    /* Avoid-biome path: one UI stage (BIOME) covering 4×4 then 1×1 sampling. */
+    g_stage.store(NOSLIME_STAGE_BIOME, std::memory_order_relaxed);
     g_cur.store(0, std::memory_order_relaxed);
     g_total.store(static_cast<int64_t>(candidates.size()),
                   std::memory_order_relaxed);
@@ -1070,9 +1091,9 @@ int run_search(const NoSlimeParams &p)
     const int32_t exact_limit = std::min<int32_t>(
         kExactLimit, static_cast<int32_t>(coarse.size()));
 
-    /* ---- Stage 3: per-block (1x1) exact biome sampling for the best coarse
-     * candidates, then the final top-N. ---- */
-    g_stage.store(NOSLIME_STAGE_EXACT, std::memory_order_relaxed);
+    /* ---- Per-block (1x1) exact biome sampling for the best coarse
+     * candidates, then the final top-N. Still reported as BIOME. ---- */
+    g_stage.store(NOSLIME_STAGE_BIOME, std::memory_order_relaxed);
     g_cur.store(0, std::memory_order_relaxed);
     g_total.store(exact_limit, std::memory_order_relaxed);
 
@@ -1229,7 +1250,6 @@ int noslime_run(const NoSlimeParams *p)
         return -1;
 
     g_stage.store(NOSLIME_STAGE_SCAN, std::memory_order_relaxed);
-    g_done.store(0, std::memory_order_relaxed);
     g_paused.store(0, std::memory_order_relaxed);
     g_cancelled.store(0, std::memory_order_relaxed);
     g_error.store(0, std::memory_order_relaxed);
@@ -1240,10 +1260,13 @@ int noslime_run(const NoSlimeParams *p)
         std::lock_guard<std::mutex> lock(g_message_mutex);
         g_message.clear();
     }
+    // Clear previous hits before flipping done→0 so a concurrent poll never
+    // observes "running" with the last search's result buffer still attached.
     {
         std::lock_guard<std::mutex> lock(g_result_mutex);
         g_results.clear();
     }
+    g_done.store(0, std::memory_order_relaxed);
 
     int rc = 0;
     try
