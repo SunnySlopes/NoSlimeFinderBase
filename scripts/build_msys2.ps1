@@ -102,7 +102,7 @@ $cxxFlags = @("-std=c++20", "-O3", "-DNDEBUG", "-include", $preCubiomes,
     "-I$(Join-Path $optimizer 'include')")
 
 $cubiomesSources = @("generator.c", "layers.c", "biomenoise.c", "biomes.c",
-    "noise.c", "util.c")
+    "noise.c", "util.c", "xrms.c")
 $optimizerSources = @("geometry.cpp", "slime_check.cpp", "java_random.cpp")
 
 $objects = New-Object System.Collections.Generic.List[string]

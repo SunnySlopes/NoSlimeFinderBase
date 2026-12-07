@@ -116,12 +116,12 @@ int32_t noslime_get_results(NoSlimeResult *out, int32_t capacity);
 /* ---- cubiomes-backed helpers (biome picker / version resolution) ---- */
 
 /*
- * Resolves a Minecraft version name ("26.3", "1.21.4", "latest", ...) or a raw
+ * Resolves a Minecraft version name ("26.4", "1.21.4", "latest", ...) or a raw
  * cubiomes MCVersion number. Returns the MCVersion, or -1 when unsupported.
  */
 int noslime_parse_mc(const char *text);
 
-/* Canonical version name for an MCVersion, e.g. "26.3"; "unknown" if invalid. */
+/* Canonical version name for an MCVersion, e.g. "26.4"; "unknown" if invalid. */
 const char *noslime_mc_name(int mc);
 
 /* Newest supported MCVersion (MC_NEWEST). */

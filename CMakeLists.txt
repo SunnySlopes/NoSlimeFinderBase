@@ -63,7 +63,8 @@ set(NOSLIME_CUBIOMES_SOURCES
     "${NOSLIME_CUBIOMES_DIR}/biomenoise.c"
     "${NOSLIME_CUBIOMES_DIR}/biomes.c"
     "${NOSLIME_CUBIOMES_DIR}/noise.c"
-    "${NOSLIME_CUBIOMES_DIR}/util.c")
+    "${NOSLIME_CUBIOMES_DIR}/util.c"
+    "${NOSLIME_CUBIOMES_DIR}/xrms.c")
 
 set(NOSLIME_OPTIMIZER_SOURCES
     "${NOSLIME_OPTIMIZER_DIR}/src/geometry.cpp"

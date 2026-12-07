@@ -43,7 +43,7 @@ int noslime_parse_mc(const char *text)
     if (valid_mc(mc))
         return mc;
 
-    /* Also accept a raw cubiomes MCVersion number (e.g. 26.3 -> 35). */
+    /* Also accept a raw cubiomes MCVersion number (e.g. 26.4 -> 36). */
     const char *begin = text;
     if (*begin == '+')
         ++begin;

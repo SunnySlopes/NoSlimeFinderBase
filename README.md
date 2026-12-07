@@ -98,7 +98,7 @@ NoSlimeFinderBase-cli --list-biomes [--mc <version>]
 | `--min-z` / `--max-z` | `-2048` / `2047` | 挂机点 Z 范围（含端点） |
 | `--square <side>` | 未设置 | 以 0,0 为中心的正方形；不能与显式 min/max 混用 |
 | `--threads <n>` | CPU 核数（≤256） | 工作线程数 |
-| `--mc <id\|version>` | 最新（`26.3`） | 群系版本；也接受 cubiomes `MCVersion` 数值 |
+| `--mc <id\|version>` | 最新（`26.4`） | 群系版本；也接受 cubiomes `MCVersion` 数值 |
 | `--biome-y <int>` | `-63` | 群系采样高度（-64..319） |
 | `--min-area <blocks>` | `49000` | 最低有效面积（0..49640） |
 | `--max-results <n>` | `100` | 最多输出条数（1..1000） |
@@ -120,8 +120,8 @@ NoSlimeFinderBase-cli --seed 0 --square 4096 --max-results 20 --out result.txt
 NoSlimeFinderBase-cli --seed -184718958561915 --min-x -8192 --max-x 8191 `
     --min-z -8192 --max-z 8191 --mc 1.18 --avoid 14,52 --threads 8 --out r.txt
 
-# 列出 26.3 的主世界群系
-NoSlimeFinderBase-cli --list-biomes --mc 26.3
+# 列出 26.4 的主世界群系
+NoSlimeFinderBase-cli --list-biomes --mc 26.4
 ```
 
 进度输出到 stderr；结果报告输出到 stdout（并写入 `--out`）。程序支持
@@ -151,9 +151,9 @@ x	z	area	slime	chunks	avoid_x	avoid_y	tp
 ## 版本与群系
 
 `--mc` 接受 `1.18`、`1.18.2`、`1.19`、`1.19.2`、`1.19.4`、`1.20`、`1.20.6`、
-`1.21.3`、`1.21.4`、`1.21.5`、`26.1`、`26.2`、`26.3`、`latest` 或 cubiomes
+`1.21.3`、`1.21.4`、`1.21.5`、`26.1`、`26.2`、`26.3`、`26.4`、`latest` 或 cubiomes
 `MCVersion` 数值。主世界群系列表会按版本过滤（例如 1.18 没有
-`dappled_forest`），并按 id 降序返回。
+`dappled_forest` / `ice_caves`），并按 id 降序返回。
 
 ## 退出码
 
@@ -187,7 +187,7 @@ NoSlimeFinderBase/
 拆分时用同一个 Java 回归程序分别加载拆分前 DLL 与拆分后 DLL，对以下参数做了
 逐行比较，结果完全一致：不同种子、±512/±1024/±2048 范围、1.18/26.2/26.3、
 带/不带避让群系、不同线程数与输出条数。另验证了 `--list-biomes` 的群系数量
-（1.18=50、1.19.2=52、1.21.3=53、1.21.4=54、26.1=54、26.2=55、26.3=56）和
+（1.18=50、1.19.2=52、1.21.3=53、1.21.4=54、26.1=54、26.2=55、26.3=56、26.4=57）和
 JNI 的进度/暂停/继续/停止。
 
 ## 许可证

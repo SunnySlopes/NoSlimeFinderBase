@@ -111,7 +111,7 @@ void printUsage(std::ostream &os)
         "\n"
         "Search parameters:\n"
         "  --threads <n>           worker threads, 1..256; default all CPU cores\n"
-        "  --mc <id|version>       biome version, default newest (26.3)\n"
+        "  --mc <id|version>       biome version, default newest (26.4)\n"
         "  --biome-y <int>         biome sampling height, default -63\n"
         "  --min-area <blocks>     minimum area, default 49000 (max 49640)\n"
         "  --max-results <n>       maximum hits, default 100 (max 1000)\n"
@@ -127,7 +127,7 @@ void printUsage(std::ostream &os)
         "  --version               show CLI and API version\n"
         "\n"
         "Version names: 1.18, 1.18.2, 1.19, 1.19.2, 1.19.4, 1.20, 1.20.6,\n"
-        "  1.21.3, 1.21.4, 1.21.5, 26.1, 26.2, 26.3, latest; a raw cubiomes\n"
+        "  1.21.3, 1.21.4, 1.21.5, 26.1, 26.2, 26.3, 26.4, latest; a raw cubiomes\n"
         "  MCVersion number is also accepted.\n";
 }
 
