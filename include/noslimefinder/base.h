@@ -36,11 +36,15 @@ extern "C" {
 #define NOSLIME_BASE_VERSION_PATCH 0
 #define NOSLIME_BASE_VERSION_STRING "1.0.0"
 
-/* Fixed geometry: 24 < distance <= 128 blocks = 49640 ring blocks. */
+/* Default / legacy geometry: 24 < distance <= 128 blocks = 49640 ring blocks.
+ * Runtime searches may use a configurable outer radius/half-side and optional
+ * Euclidean inner hole (always circular when enabled). */
 #define NOSLIME_RING_INNER 24
 #define NOSLIME_RING_OUTER 128
 #define NOSLIME_RING_TOTAL 49640
 #define NOSLIME_DONUT_CHUNKS 192
+#define NOSLIME_OUTER_MIN 1
+#define NOSLIME_OUTER_MAX 512
 
 enum
 {
@@ -63,20 +67,26 @@ typedef struct NoSlimeParams
     int32_t threads;
     int32_t biome_y;
     int32_t max_results;
-    int32_t min_area;
+    int32_t min_area; /* 0 disables the area floor (GUI always passes 0) */
     /* 0 => max(1000, 10 * max_results), capped at 1000. */
     int32_t candidate_limit;
     int32_t mc; /* cubiomes MCVersion */
     const int32_t *avoid_ids;
     int32_t avoid_count;
+    /* No-slime region geometry. outer==0 => NOSLIME_RING_OUTER.
+     * outer_square: 0 = Euclidean disk, 1 = Chebyshev square (half-side=outer).
+     * exclude_inner: nonzero = punch Euclidean hole radius NOSLIME_RING_INNER. */
+    int32_t outer;
+    int32_t outer_square;
+    int32_t exclude_inner;
 } NoSlimeParams;
 
 typedef struct NoSlimeResult
 {
     int32_t x, z;
-    int32_t area;    /* NOSLIME_RING_TOTAL - slime - avoid_x */
+    int32_t area;    /* ring_total - slime - avoid_x */
     int32_t slime;   /* ring blocks in slime chunks */
-    int32_t chunks;  /* slime chunks in the 192-chunk donut */
+    int32_t chunks;  /* slime chunks in the configured radar ring (scales with outer) */
     int32_t avoid_x; /* avoided ring blocks that are not slime */
     int32_t avoid_y; /* avoided ring blocks that are also slime */
 } NoSlimeResult;

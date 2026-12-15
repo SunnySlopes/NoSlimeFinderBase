@@ -79,7 +79,8 @@ add_library(noslimefinder_base STATIC
 target_include_directories(noslimefinder_base
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
-            "${NOSLIME_OPTIMIZER_DIR}/include")
+            "${NOSLIME_OPTIMIZER_DIR}/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/slimeradar/src")
 
 # cubiomes rng.h defines lerp(); C++20 <math.h> imports std::lerp. Force the
 # cubiomes header through first so the macro rename in pre_cubiomes.h applies.

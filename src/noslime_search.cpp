@@ -26,14 +26,12 @@
 
 #include "geometry.hpp"
 #include "slime_check.hpp"
+#include "slime.h"
 
 namespace
 {
 
 constexpr int kInner = NOSLIME_RING_INNER;
-constexpr int kOuter = NOSLIME_RING_OUTER;
-constexpr int kRingTotal = NOSLIME_RING_TOTAL;
-constexpr int kDonutChunks = NOSLIME_DONUT_CHUNKS;
 constexpr int kCell = 64;
 constexpr int kCoarseCellTile = 128; /* 128x128 cells = 8192x8192 blocks */
 constexpr int kCoarseTargetMin = 1000;
@@ -43,6 +41,13 @@ constexpr int kExactLimit = 200;
 constexpr int kCoarseDonutLimit = 10;
 constexpr int kMaxThreads = 256;
 constexpr int kChunksPerCell = kCell / 16;
+
+/* Active region geometry for the current noslime_run (single-flight API). */
+int g_outer = NOSLIME_RING_OUTER;
+int32_t g_ring_total = NOSLIME_RING_TOTAL;
+int g_donut_radius = SR_OFFSET; /* ceil(outer/16), classic 128 → 8 */
+bool g_outer_square = false;
+bool g_exclude_inner = true;
 
 struct Span
 {
@@ -126,92 +131,157 @@ inline int64_t now_ms()
             .count());
 }
 
-std::vector<Span> build_spans()
+/* Full Euclidean disk including the origin: d^2 <= outer^2. */
+std::vector<Span> build_disk_spans(int outer)
 {
-    const std::vector<RingSpan> in = computeRingSpans(kInner, kOuter);
     std::vector<Span> out;
-    out.reserve(in.size());
+    const long long m2 = static_cast<long long>(outer) * outer;
+    for (int dz = -outer; dz <= outer; ++dz)
+    {
+        long long remOut = m2 - static_cast<long long>(dz) * dz;
+        if (remOut < 0)
+            continue;
+        int outHi = static_cast<int>(std::sqrt(static_cast<double>(remOut)));
+        while (static_cast<long long>(outHi + 1) * (outHi + 1) <= remOut)
+            ++outHi;
+        while (static_cast<long long>(outHi) * outHi > remOut)
+            --outHi;
+        out.push_back(Span{dz, -outHi, outHi});
+    }
+    return out;
+}
+
+/* Chebyshev square |dx|,|dz| <= half, optionally punched by Euclidean inner. */
+std::vector<Span> build_square_spans(int half, int innerEuclid)
+{
+    std::vector<Span> out;
+    const long long n2 =
+        static_cast<long long>(innerEuclid) * innerEuclid;
+    for (int dz = -half; dz <= half; ++dz)
+    {
+        if (innerEuclid <= 0)
+        {
+            out.push_back(Span{dz, -half, half});
+            continue;
+        }
+        long long t = n2 - static_cast<long long>(dz) * dz;
+        if (t < 0)
+        {
+            out.push_back(Span{dz, -half, half});
+            continue;
+        }
+        int inHi = static_cast<int>(std::sqrt(static_cast<double>(t)));
+        while (static_cast<long long>(inHi + 1) * (inHi + 1) <= t)
+            ++inHi;
+        while (static_cast<long long>(inHi) * inHi > t)
+            --inHi;
+        if (inHi >= half)
+            continue; /* whole row inside the hole */
+        if (-half <= -(inHi + 1))
+            out.push_back(Span{dz, -half, -(inHi + 1)});
+        if (inHi + 1 <= half)
+            out.push_back(Span{dz, inHi + 1, half});
+    }
+    return out;
+}
+
+std::vector<Span> build_spans_for(int outer, bool square, bool exclude_inner)
+{
+    std::vector<Span> out;
+    if (square)
+    {
+        out = build_square_spans(outer, exclude_inner ? kInner : 0);
+    }
+    else if (exclude_inner)
+    {
+        const std::vector<RingSpan> in = computeRingSpans(kInner, outer);
+        out.reserve(in.size());
+        for (const RingSpan &s : in)
+            out.push_back(Span{s.dz, s.loDx, s.hiDx});
+    }
+    else
+    {
+        out = build_disk_spans(outer);
+    }
+    return out;
+}
+
+int64_t spans_area_sum(const std::vector<Span> &spans)
+{
     int64_t total = 0;
-    for (const RingSpan &s : in)
-    {
-        out.push_back(Span{s.dz, s.loDx, s.hiDx});
-        total += static_cast<int64_t>(s.hiDx) - s.loDx + 1;
-    }
-    if (total != kRingTotal)
-    {
-        out.clear();
-    }
-    return out;
+    for (const Span &s : spans)
+        total += static_cast<int64_t>(s.hi) - s.lo + 1;
+    return total;
 }
 
-/* The 192-chunk donut is a fixed metric: 1 < dx^2+dz^2 <= 64. */
-std::vector<std::pair<int8_t, int8_t>> build_donut()
+std::vector<Span> g_spans = build_spans_for(NOSLIME_RING_OUTER, false, true);
+std::vector<std::pair<int16_t, int16_t>> g_donut;
+std::vector<SrChunkRingRun> g_donut_runs;
+
+bool rebuild_chunk_ring(int outer_chunks, bool square, bool exclude_inner)
 {
-    std::vector<std::pair<int8_t, int8_t>> out;
-    out.reserve(kDonutChunks);
-    for (int dz = -8; dz <= 8; ++dz)
+    if (outer_chunks < 1 || outer_chunks > SR_CHUNK_RING_MAX_R)
+        return false;
+    std::vector<std::pair<int16_t, int16_t>> offsets;
+    offsets.reserve(static_cast<size_t>((2 * outer_chunks + 1) *
+                                        (2 * outer_chunks + 1)));
+    for (int dz = -outer_chunks; dz <= outer_chunks; ++dz)
     {
-        for (int dx = -8; dx <= 8; ++dx)
+        for (int dx = -outer_chunks; dx <= outer_chunks; ++dx)
         {
-            const int d2 = dx * dx + dz * dz;
-            if (d2 > 1 && d2 <= 64)
-                out.emplace_back(static_cast<int8_t>(dx),
-                                 static_cast<int8_t>(dz));
+            if (sr_in_chunk_ring(dx, dz, outer_chunks, square ? 1 : 0,
+                                 exclude_inner ? 1 : 0))
+                offsets.emplace_back(static_cast<int16_t>(dx),
+                                     static_cast<int16_t>(dz));
         }
     }
-    if (static_cast<int>(out.size()) != kDonutChunks)
-        out.clear();
-    return out;
+    if (offsets.empty())
+        return false;
+
+    SrChunkRingRun raw[(SR_CHUNK_RING_MAX_R * 2 + 1) * 2];
+    const int n = sr_build_chunk_ring_runs(raw,
+        static_cast<int>(sizeof(raw) / sizeof(raw[0])), outer_chunks,
+        square ? 1 : 0, exclude_inner ? 1 : 0);
+    if (n <= 0)
+        return false;
+    std::vector<SrChunkRingRun> runs(raw, raw + n);
+    int covered = 0;
+    for (int i = 0; i < n; ++i)
+        covered += raw[i].hi - raw[i].lo + 1;
+    if (covered != static_cast<int>(offsets.size()))
+        return false;
+
+    g_donut.swap(offsets);
+    g_donut_runs.swap(runs);
+    g_donut_radius = outer_chunks;
+    return true;
 }
 
-const std::vector<Span> g_spans = build_spans();
-const std::vector<std::pair<int8_t, int8_t>> g_donut = build_donut();
-
-inline bool in_donut(int dx, int dz)
+bool rebuild_active_geometry(int outer, bool square, bool exclude_inner)
 {
-    const int d2 = dx * dx + dz * dz;
-    return d2 > 1 && d2 <= 64;
+    if (outer < NOSLIME_OUTER_MIN || outer > NOSLIME_OUTER_MAX)
+        return false;
+    if (exclude_inner && outer <= kInner)
+        return false;
+    std::vector<Span> next = build_spans_for(outer, square, exclude_inner);
+    const int64_t total = spans_area_sum(next);
+    if (next.empty() || total <= 0 ||
+        total > static_cast<int64_t>(std::numeric_limits<int32_t>::max()))
+        return false;
+    int outer_chunks = (outer + 15) / 16;
+    if (outer_chunks < 1)
+        outer_chunks = 1;
+    if (outer_chunks > SR_CHUNK_RING_MAX_R)
+        outer_chunks = SR_CHUNK_RING_MAX_R;
+    if (!rebuild_chunk_ring(outer_chunks, square, exclude_inner))
+        return false;
+    g_spans.swap(next);
+    g_outer = outer;
+    g_ring_total = static_cast<int32_t>(total);
+    g_outer_square = square;
+    g_exclude_inner = exclude_inner;
+    return true;
 }
-
-struct DonutRun
-{
-    int dz;
-    int lo;
-    int hi;
-};
-
-/* 17x17 donut decomposed into horizontal runs (radar-style). */
-std::vector<DonutRun> build_donut_runs()
-{
-    std::vector<DonutRun> runs;
-    runs.reserve(32);
-    for (int dz = -8; dz <= 8; ++dz)
-    {
-        int lo = 0;
-        bool open = false;
-        for (int dx = -8; dx <= 8; ++dx)
-        {
-            if (in_donut(dx, dz))
-            {
-                if (!open)
-                {
-                    lo = dx;
-                    open = true;
-                }
-            }
-            else if (open)
-            {
-                runs.push_back(DonutRun{dz, lo, dx - 1});
-                open = false;
-            }
-        }
-        if (open)
-            runs.push_back(DonutRun{dz, lo, 8});
-    }
-    return runs;
-}
-
-const std::vector<DonutRun> g_donut_runs = build_donut_runs();
 
 std::mutex g_api_mutex;
 std::atomic<int> g_stage{NOSLIME_STAGE_IDLE};
@@ -294,13 +364,9 @@ bool is_avoid(const AvoidTable &a, int id)
     return id >= 0 && id < 256 && a.flag[id];
 }
 
-/* Both evaluate the same fixed ring; see slimeoptimizer/geometry.cpp. */
 int64_t ring_area_sum()
 {
-    int64_t total = 0;
-    for (const Span &s : g_spans)
-        total += static_cast<int64_t>(s.hi) - s.lo + 1;
-    return total;
+    return spans_area_sum(g_spans);
 }
 
 /*
@@ -366,7 +432,8 @@ std::vector<PreCell> select_low_slime_cells(const NoSlimeParams &p,
             std::min<int64_t>(kCoarseCellTile, cell_z1 - cell_z + 1));
         if (cell_w <= 0 || cell_h <= 0)
             continue;
-        const int bh = cell_h * 4 + 16;
+        const int pad = g_donut_radius;
+        const int bh = cell_h * 4 + 2 * pad;
         work_total += static_cast<int64_t>(bh) + cell_h;
     }
 
@@ -409,10 +476,11 @@ std::vector<PreCell> select_low_slime_cells(const NoSlimeParams &p,
                 if (cell_w <= 0 || cell_h <= 0)
                     continue;
 
-                const int32_t bx0 = cell_x * 4 - 8;
-                const int32_t bz0 = cell_z * 4 - 8;
-                const int bw = cell_w * 4 + 16;
-                const int bh = cell_h * 4 + 16;
+                const int pad = g_donut_radius;
+                const int32_t bx0 = cell_x * 4 - pad;
+                const int32_t bz0 = cell_z * 4 - pad;
+                const int bw = cell_w * 4 + 2 * pad;
+                const int bh = cell_h * 4 + 2 * pad;
                 slime.assign(static_cast<size_t>(bw) * bh, 0);
                 for (int y = 0; y < bh; ++y)
                 {
@@ -451,7 +519,7 @@ std::vector<PreCell> select_low_slime_cells(const NoSlimeParams &p,
                                 const int lx = static_cast<int>(cx * 4 + ox - bx0);
                                 const int lz = static_cast<int>(cz * 4 + oz - bz0);
                                 int32_t donut = 0;
-                                for (const DonutRun &run : g_donut_runs)
+                                for (const SrChunkRingRun &run : g_donut_runs)
                                 {
                                     const int row = lz + run.dz;
                                     const int xa = lx + run.lo;
@@ -594,10 +662,10 @@ std::vector<Cand> scan_selected_cells(const NoSlimeParams &p,
                 if (x0 > x1 || z0 > z1)
                     continue;
 
-                const int64_t mx0 = x0 - kOuter;
-                const int64_t mx1 = x1 + kOuter;
-                const int64_t mz0 = z0 - kOuter;
-                const int64_t mz1 = z1 + kOuter;
+                const int64_t mx0 = x0 - g_outer;
+                const int64_t mx1 = x1 + g_outer;
+                const int64_t mz0 = z0 - g_outer;
+                const int64_t mz1 = z1 + g_outer;
                 const int64_t cmin = floorDiv(mx0, 16);
                 const int64_t cmax = floorDiv(mx1, 16);
                 const int64_t rmin = floorDiv(mz0, 16);
@@ -802,23 +870,34 @@ std::vector<Cand> dedup_candidates_64(const std::vector<Cand> &in)
 
 int run_search(const NoSlimeParams &p)
 {
-    if (g_spans.empty() || g_donut.empty() || ring_area_sum() != kRingTotal)
+    const int outer = p.outer > 0 ? p.outer : NOSLIME_RING_OUTER;
+    const bool square = p.outer_square != 0;
+    const bool exclude_inner = p.exclude_inner != 0;
+    if (!rebuild_active_geometry(outer, square, exclude_inner))
+    {
+        set_error("invalid no-slime region geometry");
+        return -3;
+    }
+    if (g_spans.empty() || g_donut.empty() || g_donut_runs.empty() ||
+        ring_area_sum() != g_ring_total)
     {
         set_error("ring geometry mismatch");
         return -2;
     }
-    int32_t donut_cells = 0;
-    for (const DonutRun &run : g_donut_runs)
-        donut_cells += run.hi - run.lo + 1;
-    if (g_donut_runs.empty() || donut_cells != kDonutChunks)
     {
-        set_error("donut geometry mismatch");
-        return -2;
+        int32_t donut_cells = 0;
+        for (const SrChunkRingRun &run : g_donut_runs)
+            donut_cells += run.hi - run.lo + 1;
+        if (donut_cells != static_cast<int32_t>(g_donut.size()))
+        {
+            set_error("chunk-ring geometry mismatch");
+            return -2;
+        }
     }
 
     const int threads = std::max(1, std::min(p.threads, kMaxThreads));
     const int32_t n = std::max(1, p.max_results);
-    const int32_t min_area = std::max(0, std::min(p.min_area, kRingTotal));
+    const int32_t min_area = std::max(0, std::min(p.min_area, g_ring_total));
     int32_t candidate_limit = p.candidate_limit;
     if (candidate_limit <= 0)
         candidate_limit = std::max(kCoarseTargetMin, kCoarseTargetPerN * n);
@@ -849,8 +928,8 @@ int run_search(const NoSlimeParams &p)
     const int64_t ax1 = p.afk_x1;
     const int64_t az0 = p.afk_z0;
     const int64_t az1 = p.afk_z1;
-    if (ax0 < INT32_MIN + kOuter || ax1 > INT32_MAX - kOuter ||
-        az0 < INT32_MIN + kOuter || az1 > INT32_MAX - kOuter)
+    if (ax0 < INT32_MIN + g_outer || ax1 > INT32_MAX - g_outer ||
+        az0 < INT32_MIN + g_outer || az1 > INT32_MAX - g_outer)
     {
         set_error("search rectangle is outside the block coordinate range");
         return -3;
@@ -921,16 +1000,15 @@ int run_search(const NoSlimeParams &p)
     std::atomic<bool> failed{false};
     const bool has_avoid = p.avoid_count > 0;
 
-    auto count_chunks = [&](int32_t x, int32_t z) {
-        const int32_t ccx = static_cast<int32_t>(floorDiv(x, 16));
-        const int32_t ccz = static_cast<int32_t>(floorDiv(z, 16));
-        int32_t chunks = 0;
-        for (const auto &off : g_donut)
-        {
-            if (isSlimeChunk(p.seed, ccx + off.first, ccz + off.second))
-                ++chunks;
-        }
-        return chunks;
+    /* Distinct slime chunks in the configured radar chunk-ring (scales with
+     * outer/square/hole; same mask as the coarse prefilter). */
+    auto count_chunks = [&](int32_t x, int32_t z) -> int32_t {
+        if (g_donut_runs.empty())
+            return 0;
+        const int n = sr_count_slime_chunk_ring_runs(
+            p.seed, x, z, g_donut_runs.data(),
+            static_cast<int>(g_donut_runs.size()));
+        return n < 0 ? 0 : n;
     };
 
     if (!has_avoid)
@@ -946,7 +1024,7 @@ int run_search(const NoSlimeParams &p)
             r.slime = c.slime;
             r.avoid_x = 0;
             r.avoid_y = 0;
-            r.area = kRingTotal - c.slime;
+            r.area = g_ring_total - c.slime;
             if (r.area < min_area)
                 break;
             r.chunks = count_chunks(c.x, c.z);
@@ -985,10 +1063,10 @@ int run_search(const NoSlimeParams &p)
             try
             {
                 ThreadGenerator &tg = thread_generator(p.mc, static_cast<uint64_t>(p.seed));
-                const int64_t qx0 = floorDiv(static_cast<int64_t>(c.x) - kOuter, 4);
-                const int64_t qx1 = floorDiv(static_cast<int64_t>(c.x) + kOuter, 4);
-                const int64_t qz0 = floorDiv(static_cast<int64_t>(c.z) - kOuter, 4);
-                const int64_t qz1 = floorDiv(static_cast<int64_t>(c.z) + kOuter, 4);
+                const int64_t qx0 = floorDiv(static_cast<int64_t>(c.x) - g_outer, 4);
+                const int64_t qx1 = floorDiv(static_cast<int64_t>(c.x) + g_outer, 4);
+                const int64_t qz0 = floorDiv(static_cast<int64_t>(c.z) - g_outer, 4);
+                const int64_t qz1 = floorDiv(static_cast<int64_t>(c.z) + g_outer, 4);
                 const int qw = static_cast<int>(qx1 - qx0 + 1);
                 const int qh = static_cast<int>(qz1 - qz0 + 1);
                 if (qw <= 0 || qh <= 0)
@@ -1041,7 +1119,7 @@ int run_search(const NoSlimeParams &p)
                 out.slime = c.slime;
                 out.avoid_x = avoid_x;
                 out.avoid_y = avoid_y;
-                out.area = kRingTotal - c.slime - avoid_x;
+                out.area = g_ring_total - c.slime - avoid_x;
                 out.dist = c.dist;
             }
             catch (const std::bad_alloc &)
@@ -1147,7 +1225,7 @@ int run_search(const NoSlimeParams &p)
                 e.r.avoid_x = avoid_x;
                 e.r.avoid_y = avoid_y;
                 e.r.chunks = chunks;
-                e.r.area = kRingTotal - c.slime - avoid_x;
+                e.r.area = g_ring_total - c.slime - avoid_x;
                 e.dist = c.dist;
             }
             catch (const std::bad_alloc &)

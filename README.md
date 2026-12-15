@@ -100,8 +100,11 @@ NoSlimeFinderBase-cli --list-biomes [--mc <version>]
 | `--threads <n>` | CPU 核数（≤256） | 工作线程数 |
 | `--mc <id\|version>` | 最新（`26.4`） | 群系版本；也接受 cubiomes `MCVersion` 数值 |
 | `--biome-y <int>` | `-63` | 群系采样高度（-64..319） |
-| `--min-area <blocks>` | `49000` | 最低有效面积（0..49640） |
-| `--max-results <n>` | `100` | 最多输出条数（1..1000） |
+| `--min-area <blocks>` | `0` | 最低有效面积地板；GUI 固定传 0（不再提供最小面积 UI） |
+| `--outer <blocks>` | `128` | 无史莱姆范围半径或半边长（1..512） |
+| `--outer-square` | 关 | 外圈用切比雪夫方形，默认欧氏圆盘 |
+| `--include-center` | 关 | 不挖欧氏半径 24 的内孔（默认排除中心 24） |
+| `--max-results <n>` | `100` | 最多输出条数（1..100）；多种子时全局按面积取 Top N |
 | `--avoid <ids>` | 空 | 逗号分隔的避让群系 id，可重复，例如 `--avoid 14,52` |
 | `--candidate-limit <n>` | `0` | 粗筛候选格上限；0 = 自动 |
 | `--out <file>` | 未设置 | 把同一份文本报告写入文件（同时仍打印到 stdout） |
@@ -109,6 +112,21 @@ NoSlimeFinderBase-cli --list-biomes [--mc <version>]
 | `--list-biomes` | — | 列出当前版本的主世界群系（`id\|name`）后退出 |
 | `--help` / `-h` | — | 帮助 |
 | `--version` | — | CLI 与 API 版本 |
+
+### 无史莱姆范围几何
+
+默认与经典刷怪环一致：欧氏 `24 < d ≤ 128`。可配置：
+
+| 选项 | 行为 |
+| --- | --- |
+| 外圈圆（默认） | 欧氏 `d ≤ outer` |
+| 外圈方（`--outer-square`） | 切比雪夫 `max(\|dx\|,\|dz\|) ≤ outer` |
+| 排除 24（默认） | 一律挖欧氏 `d ≤ 24` 的圆孔（方外圈 + 圆内洞合法） |
+| `--include-center` | 含中心，不挖 24 |
+
+面积与史莱姆方块数按上述 spans 统计。结果列 `chunks` 为**可配置区块环内的史莱姆区块数**
+（slime radar：`sr_count_slime_chunk_ring_runs`，与预筛同一掩码；`ceil(outer/16)`，
+随外圈/方形/挖孔变化，经典 128+挖孔仍为最多 192）。
 
 示例：
 
@@ -131,7 +149,7 @@ Ctrl+C 取消，退出码见下。
 
 ```text
 # NoSlimeFinderBase CLI 1.0.0
-# seed=0 afk=[-2048,2047]x[-2048,2047] ring=24<d<=128 threads=12 mc=26.3(35) biome_y=-63 min_area=49000 max_results=100 avoid=none hits=95 elapsed=1.234s
+# seed=0 afk=[-2048,2047]x[-2048,2047] ring=24<d<=128 threads=12 mc=26.3(35) biome_y=-63 min_area=0 max_results=100 avoid=none hits=95 elapsed=1.234s
 # columns: x z area slime chunks avoid_x avoid_y tp
 x	z	area	slime	chunks	avoid_x	avoid_y	tp
 48	32	46462	3178	13	0	0	/tp 48 -64 32 area=46462 slime=3178 chunks=13 avoid=0+0
@@ -139,10 +157,10 @@ x	z	area	slime	chunks	avoid_x	avoid_y	tp
 
 | 列 | 含义 |
 | --- | --- |
-| `x` / `z` | 挂机点方块坐标（`/tp` 的 Y 固定 -64） |
-| `area` | 有效面积 `49640 - slime - avoid_x` |
-| `slime` | 环内落在史莱姆区块中的方块数 |
-| `chunks` | 192 甜甜圈内的史莱姆区块数 |
+| `x` / `z` | 挂机点方块坐标（`/tp` 的 Y 用 `--biome-y`） |
+| `area` | 有效面积 `ring_total - slime - avoid_x`（`ring_total` 随范围变化） |
+| `slime` | 范围内落在史莱姆区块中的方块数 |
+| `chunks` | 范围内触及的史莱姆区块数（随圆/方与排除 24 变化） |
 | `avoid_x` / `avoid_y` | 避让群系中非史莱姆 / 同时是史莱姆的面积 |
 | `tp` | 可直接粘贴的 `/tp ...` 命令；`avoid` 显示为 `x+y` |
 

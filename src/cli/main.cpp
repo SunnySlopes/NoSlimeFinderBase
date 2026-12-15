@@ -72,7 +72,10 @@ struct Options
     int mc = -1;
 
     int biomeY = -63;
-    int minArea = 49000;
+    int minArea = 0;
+    int outer = NOSLIME_RING_OUTER;
+    int outerSquare = 0;
+    int excludeInner = 1;
     int maxResults = 100;
     int candidateLimit = 0;
 
@@ -113,7 +116,10 @@ void printUsage(std::ostream &os)
         "  --threads <n>           worker threads, 1..256; default all CPU cores\n"
         "  --mc <id|version>       biome version, default newest (26.4)\n"
         "  --biome-y <int>         biome sampling height, default -63\n"
-        "  --min-area <blocks>     minimum area, default 49000 (max 49640)\n"
+        "  --min-area <blocks>     minimum area floor, default 0\n"
+        "  --outer <blocks>        no-slime radius/half-side, default 128 (1..512)\n"
+        "  --outer-square          use Chebyshev square outer instead of a disk\n"
+        "  --include-center        do not punch the Euclidean radius-24 hole\n"
         "  --max-results <n>       maximum hits, default 100 (max 1000)\n"
         "  --avoid <ids>           comma-separated biome ids to avoid,\n"
         "                          e.g. --avoid 14,52 (may be repeated)\n"
@@ -271,9 +277,26 @@ Options parseOptions(int argc, char **argv)
             const std::string_view value = requireValue(argc, argv, i, arg);
             if (!parseInteger(value, options.minArea))
                 usageError("invalid --min-area: " + std::string(value));
-            if (options.minArea < 0 || options.minArea > NOSLIME_RING_TOTAL)
-                usageError("--min-area must be between 0 and " +
-                           std::to_string(NOSLIME_RING_TOTAL));
+            if (options.minArea < 0)
+                usageError("--min-area must not be negative");
+        }
+        else if (arg == "--outer")
+        {
+            const std::string_view value = requireValue(argc, argv, i, arg);
+            if (!parseInteger(value, options.outer))
+                usageError("invalid --outer: " + std::string(value));
+            if (options.outer < NOSLIME_OUTER_MIN || options.outer > NOSLIME_OUTER_MAX)
+                usageError("--outer must be between " +
+                           std::to_string(NOSLIME_OUTER_MIN) + " and " +
+                           std::to_string(NOSLIME_OUTER_MAX));
+        }
+        else if (arg == "--outer-square")
+        {
+            options.outerSquare = 1;
+        }
+        else if (arg == "--include-center")
+        {
+            options.excludeInner = 0;
         }
         else if (arg == "--max-results")
         {
@@ -457,6 +480,8 @@ int main(int argc, char **argv)
         usageError("search area is too large (maximum " +
                    std::to_string(kMaxSearchSide) + " blocks per side)");
 
+    if (options.excludeInner && options.outer <= NOSLIME_RING_INNER)
+        usageError("--outer must be greater than 24 when the center hole is enabled");
     if (options.mc < 0)
         options.mc = noslime_newest_mc();
     if (options.threads <= 0)
@@ -480,6 +505,9 @@ int main(int argc, char **argv)
     params.mc = options.mc;
     params.avoid_ids = options.avoidIds.empty() ? nullptr : options.avoidIds.data();
     params.avoid_count = static_cast<int32_t>(options.avoidIds.size());
+    params.outer = options.outer;
+    params.outer_square = options.outerSquare;
+    params.exclude_inner = options.excludeInner;
 
     /* Open the report file before starting so a bad path fails fast. */
     std::ofstream outFile;
