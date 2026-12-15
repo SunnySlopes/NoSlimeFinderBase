@@ -99,7 +99,8 @@ function Invoke-Compiler {
 $cFlags = @("-std=c17", "-O3", "-DNDEBUG", "-I$Root")
 $cxxFlags = @("-std=c++20", "-O3", "-DNDEBUG", "-include", $preCubiomes,
     "-I$Root", "-I$(Join-Path $Root 'include')",
-    "-I$(Join-Path $optimizer 'include')")
+    "-I$(Join-Path $optimizer 'include')",
+    "-I$(Join-Path $Root 'slimeradar\src')")
 
 $cubiomesSources = @("generator.c", "layers.c", "biomenoise.c", "biomes.c",
     "noise.c", "util.c", "xrms.c")
